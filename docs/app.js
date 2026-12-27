@@ -264,8 +264,7 @@ function poissonProbas(mod, h, a, rho = DC_RHO) {
   const pa = Array.from({ length: 11 }, (_, j) => Math.exp(-la) * Math.pow(la, j) / FACT[j]);
 
   let s = 0, v = 0, n = 0, p25 = 0;
-  let bestP = -1;
-  let bestScore = [0, 0];
+  const cells = [];
 
   for (let i = 0; i <= 10; i++) {
     for (let j = 0; j <= 10; j++) {
@@ -275,12 +274,11 @@ function poissonProbas(mod, h, a, rho = DC_RHO) {
       if (i > j) v += p;
       else if (i === j) n += p;
       if (i + j > 2) p25 += p;
-      if (p > bestP) {
-        bestP = p;
-        bestScore = [i, j];
-      }
+      cells.push({ i, j, p });
     }
   }
+  cells.sort((x, y) => y.p - x.p);
+  const topScores = cells.slice(0, 3).map((c) => ({ i: c.i, j: c.j, p: c.p / s }));
   const vn = v / s;
   const nn = n / s;
   return {
@@ -288,7 +286,8 @@ function poissonProbas(mod, h, a, rho = DC_RHO) {
     lh,
     la,
     plus25: p25 / s,
-    score: bestScore,
+    score: [topScores[0].i, topScores[0].j],
+    topScores,
   };
 }
 
@@ -333,6 +332,7 @@ function calculerPrediction(matchs, h, a, dateStr) {
     la: pRes.la,
     plus25: pRes.plus25,
     score: pRes.score,
+    topScores: pRes.topScores,
     eloHome: elo.note(h),
     eloAway: elo.note(a),
     eloMap: elo.n,
@@ -372,6 +372,8 @@ const elPctAway = document.getElementById("pct-away");
 const elXg = document.getElementById("stat-xg");
 const elScore = document.getElementById("stat-score");
 const elO25 = document.getElementById("stat-o25");
+const elTopScoresBox = document.getElementById("top-scores-box");
+const elTopScoresList = document.getElementById("top-scores-list");
 const elMeta = document.getElementById("res-meta");
 const elEloBody = document.querySelector("#elo-table tbody");
 
@@ -563,6 +565,7 @@ function showError(title, msg) {
   elResMsg.hidden = false;
   elResBody.hidden = true;
   elResActual.hidden = true;
+  elTopScoresBox.hidden = true;
 }
 
 function runPrediction() {
@@ -606,8 +609,13 @@ function runPrediction() {
     elPctAway.textContent = pct(r.mix[2]);
 
     elXg.textContent = `${r.lh.toFixed(1)} - ${r.la.toFixed(1)}`;
-    elScore.textContent = `${r.score[0]}-${r.score[1]}`;
+    elScore.textContent = `${r.score[0]}-${r.score[1]} (${pct(r.topScores[0].p)})`;
     elO25.textContent = pct(r.plus25);
+
+    elTopScoresBox.hidden = false;
+    elTopScoresList.innerHTML = r.topScores
+      .map((ts) => `<div class="score-pill"><strong>${ts.i}-${ts.j}</strong><span>${pct(ts.p)}</span></div>`)
+      .join("");
 
     const mode = r.modeHistorique
       ? `Mode historique (${r.nbMatchs} matchs avant le ${formatFR(r.dateStr)})`

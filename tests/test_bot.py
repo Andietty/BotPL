@@ -49,6 +49,11 @@ class TestBotPL(unittest.TestCase):
         self.assertLessEqual(r["plus25"], 1.0)
         self.assertGreaterEqual(r["score"][0], 0)
         self.assertGreaterEqual(r["score"][1], 0)
+        self.assertEqual(len(r["top_scores"]), 3)
+        self.assertEqual(r["top_scores"][0][:2], r["score"])
+        probs_top = [ts[2] for ts in r["top_scores"]]
+        self.assertEqual(probs_top, sorted(probs_top, reverse=True))
+        self.assertLessEqual(sum(probs_top), 1.0 + 1e-9)
 
     def test_mode_historique_sans_fuite(self):
         cible = date(2026, 10, 1)

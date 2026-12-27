@@ -432,6 +432,49 @@ input[type="date"]:focus {
   white-space: nowrap;
 }
 
+.top-scores {
+  margin-top: 10px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid rgba(51, 65, 85, 0.7);
+}
+
+.top-scores-label {
+  display: block;
+  font-size: 0.74rem;
+  color: var(--muted);
+  margin-bottom: 6px;
+  font-weight: 600;
+}
+
+.top-scores-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.score-pill {
+  text-align: center;
+  padding: 6px 4px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: clamp(0.8rem, 3.2vw, 0.9rem);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.score-pill strong {
+  color: var(--text);
+}
+
+.score-pill span {
+  color: var(--muted);
+  font-size: 0.78em;
+  margin-left: 3px;
+}
+
 .meta {
   margin: 10px 0 0;
   font-size: 0.76rem;

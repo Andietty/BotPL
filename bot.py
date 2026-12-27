@@ -188,8 +188,11 @@ def poisson_probas(mod, h, a, rho=0.0):
     v = sum(p for (i, j), p in g.items() if i > j) / s
     n = sum(p for (i, j), p in g.items() if i == j) / s
     plus25 = sum(p for (i, j), p in g.items() if i + j > 2) / s
-    score = max(g, key=g.get)
-    return (v, n, max(0.0, 1.0 - v - n)), lh, la, plus25, score
+    top_scores = [
+        (i, j, p / s) for (i, j), p in sorted(g.items(), key=lambda kv: kv[1], reverse=True)[:3]
+    ]
+    score = (top_scores[0][0], top_scores[0][1])
+    return (v, n, max(0.0, 1.0 - v - n)), lh, la, plus25, score, top_scores
 
 
 # ---------- Tests : on rejoue l'histoire jour par jour ----------
@@ -310,7 +313,7 @@ def calculer_prediction(h, a, jour=None, matchs=None):
         elo.apprendre(x[2], x[3], x[4], x[5], debut=x[1] == premiere, saison=x[1])
 
     mod = poisson_fit(m, date_prono, sot_w=SOT_POIDS)
-    pp, lh, la, p25, sc = poisson_probas(mod, h, a, rho=DC_RHO)
+    pp, lh, la, p25, sc, top_scores = poisson_probas(mod, h, a, rho=DC_RHO)
     pe = elo.probas(h, a)
     mix = tuple(POIDS_ELO * x + (1.0 - POIDS_ELO) * y for x, y in zip(pe, pp))
 
@@ -328,9 +331,14 @@ def calculer_prediction(h, a, jour=None, matchs=None):
         "la": la,
         "plus25": p25,
         "score": sc,
+        "top_scores": top_scores,
         "elo_home": elo.note(h),
         "elo_away": elo.note(a),
     }
+
+
+def formater_top_scores(top_scores):
+    return " | ".join(f"{i}-{j} ({p:.0%})" for i, j, p in top_scores)
 
 
 def predire(h, a, jour=None):
@@ -341,7 +349,7 @@ def predire(h, a, jour=None):
     )
     print(f"  {r['home']} gagne {r['mix'][0]:.0%} | nul {r['mix'][1]:.0%} | {r['away']} gagne {r['mix'][2]:.0%}")
     print(
-        f"  buts attendus {r['lh']:.1f} - {r['la']:.1f} | score le plus probable {r['score'][0]}-{r['score'][1]} | plus de 2,5 buts {r['plus25']:.0%}"
+        f"  buts attendus {r['lh']:.1f} - {r['la']:.1f} | top 3 scores : {formater_top_scores(r['top_scores'])} | plus de 2,5 buts {r['plus25']:.0%}"
     )
     print(
         f"  detail -> Elo ({r['elo_home']:.0f} vs {r['elo_away']:.0f}): {r['elo'][0]:.0%}/{r['elo'][1]:.0%}/{r['elo'][2]:.0%} "
@@ -465,7 +473,8 @@ def interface():
             f"{r['home']} gagne {r['mix'][0]:.0%}  |  nul {r['mix'][1]:.0%}  |  {r['away']} gagne {r['mix'][2]:.0%}"
         )
         var_details.set(
-            f"Buts attendus : {r['lh']:.1f} - {r['la']:.1f}  |  Score probable : {r['score'][0]}-{r['score'][1]}  |  Plus de 2,5 buts : {r['plus25']:.0%}"
+            f"Buts attendus : {r['lh']:.1f} - {r['la']:.1f}  |  Plus de 2,5 buts : {r['plus25']:.0%}\n"
+            f"Top 3 scores : {formater_top_scores(r['top_scores'])}"
         )
         mode = (
             f"Mode historique ({r['nb_matchs']} matchs avant le {r['date_prono']:%d/%m/%Y})"

@@ -1,9 +1,9 @@
-const CACHE_NAME = "botpl-v4";
+const CACHE_NAME = "botpl-v5";
 const SHELL_FILES = [
   "./",
   "./index.html",
-  "./style.css?v=4",
-  "./app.js?v=4",
+  "./style.css?v=5",
+  "./app.js?v=5",
   "./manifest.json",
   "./icon.svg",
   "./icon-192.png",
