@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#16a34a" />
+  <meta name="description" content="Prédictions Premier League (Elo + Poisson Dixon-Coles + tirs cadrés) avec mise à jour automatique." />
+  <title>BotPL — Prédiction Premier League</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="apple-touch-icon" href="./icon-192.png" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <main class="container">
+    <header class="header">
+      <div class="brand">
+        <img src="./icon.svg" alt="BotPL" class="logo" />
+        <div>
+          <h1>BotPL</h1>
+          <p class="subtitle">Prédiction Premier League</p>
+        </div>
+      </div>
+      <button id="btn-install" class="btn-install" hidden>Installer l'app</button>
+    </header>
+
+    <section class="card">
+      <p id="data-status" class="status">Chargement des données…</p>
+
+      <form id="form-prono" autocomplete="off">
+        <div class="teams-grid">
+          <div class="field">
+            <label for="select-home">Équipe à domicile</label>
+            <select id="select-home" required></select>
+          </div>
+
+          <button type="button" id="btn-swap" class="btn-swap" title="Inverser domicile / extérieur" aria-label="Inverser les équipes">⇄</button>
+
+          <div class="field">
+            <label for="select-away">Équipe à l'extérieur</label>
+            <select id="select-away" required></select>
+          </div>
+        </div>
+
+        <div class="date-row">
+          <div class="field date-field">
+            <label for="input-date">Date du pronostic</label>
+            <input type="date" id="input-date" required />
+          </div>
+          <button type="button" id="btn-today" class="btn-secondary">Aujourd'hui</button>
+        </div>
+
+        <button type="submit" id="btn-predict" class="btn-primary">Prédire</button>
+      </form>
+    </section>
+
+    <section id="result-card" class="card result-card">
+      <h2 id="res-match">Choisissez deux équipes et une date</h2>
+      <p id="res-message" class="muted">Cliquez sur « Prédire » pour calculer les probabilités.</p>
+
+      <div id="res-body" hidden>
+        <div class="prob-bar" aria-label="Probabilités">
+          <div id="bar-home" class="bar-seg bar-home"></div>
+          <div id="bar-draw" class="bar-seg bar-draw"></div>
+          <div id="bar-away" class="bar-seg bar-away"></div>
+        </div>
+
+        <div class="prob-labels">
+          <div class="prob-item">
+            <span class="dot dot-home"></span>
+            <span id="lbl-home">Domicile</span>
+            <strong id="pct-home">—</strong>
+          </div>
+          <div class="prob-item">
+            <span class="dot dot-draw"></span>
+            <span>Nul</span>
+            <strong id="pct-draw">—</strong>
+          </div>
+          <div class="prob-item">
+            <span class="dot dot-away"></span>
+            <span id="lbl-away">Extérieur</span>
+            <strong id="pct-away">—</strong>
+          </div>
+        </div>
+
+        <div class="stats-grid">
+          <div class="stat-box">
+            <span class="stat-label">Buts attendus</span>
+            <strong id="stat-xg">—</strong>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">Score probable</span>
+            <strong id="stat-score">—</strong>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">+2,5 buts</span>
+            <strong id="stat-o25">—</strong>
+          </div>
+        </div>
+
+        <p id="res-meta" class="meta"></p>
+      </div>
+    </section>
+
+    <details class="card ranking-card">
+      <summary>Classement Elo à la date choisie</summary>
+      <div class="table-wrap">
+        <table id="elo-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Équipe</th>
+              <th class="num">Note Elo</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </details>
+
+    <footer class="footer">
+      Modèle Elo + Poisson Dixon-Coles + proxy tirs cadrés • À titre statistique uniquement.
+    </footer>
+  </main>
+
+  <script src="./app.js"></script>
+</body>
+</html>
