@@ -8,6 +8,7 @@ const POIDS_ELO = 0.40;
 const POISSON_DEMI_VIE = 365;
 const POISSON_PRUDENCE = 6;
 const DATA_URL = "./data/PL_matchs_2023_2026.csv";
+const CAL_URL = "./data/PL_calendrier.csv";
 
 function parseISODate(iso) {
   const [y, m, d] = iso.split("-").map(Number);
@@ -17,6 +18,11 @@ function parseISODate(iso) {
 function formatFR(iso) {
   const [y, m, d] = iso.split("-");
   return `${d}/${m}/${y}`;
+}
+
+function formatShortFR(iso) {
+  const [, m, d] = iso.split("-");
+  return `${d}/${m}`;
 }
 
 function todayISO() {
@@ -69,6 +75,39 @@ function parseCSV(text) {
       : x.h !== y.h
       ? x.h.localeCompare(y.h)
       : x.a.localeCompare(y.a)
+  );
+  return rows;
+}
+
+function parseCalendrier(text) {
+  const lines = text.replace(/^\uFEFF/, "").trim().split(/\r?\n/);
+  if (lines.length < 2) return [];
+  const headers = lines[0].split(",").map((h) => h.trim());
+  const iDate = headers.indexOf("Date");
+  const iTime = headers.indexOf("Time");
+  const iH = headers.indexOf("HomeTeam");
+  const iA = headers.indexOf("AwayTeam");
+  const rows = [];
+  for (let i = 1; i < lines.length; i++) {
+    if (!lines[i].trim()) continue;
+    const cols = lines[i].split(",");
+    const dateStr = (cols[iDate] || "").trim();
+    const h = (cols[iH] || "").trim();
+    const a = (cols[iA] || "").trim();
+    if (!dateStr || !h || !a) continue;
+    rows.push({
+      dateStr,
+      time: iTime >= 0 ? (cols[iTime] || "").trim() : "",
+      h,
+      a,
+    });
+  }
+  rows.sort((x, y) =>
+    x.dateStr !== y.dateStr
+      ? x.dateStr.localeCompare(y.dateStr)
+      : x.time !== y.time
+      ? x.time.localeCompare(y.time)
+      : x.h.localeCompare(y.h)
   );
   return rows;
 }
@@ -302,6 +341,7 @@ function calculerPrediction(matchs, h, a, dateStr) {
 
 // ---------- UI ----------
 let allMatches = [];
+let allFixtures = [];
 let currentTeams = [];
 let deferredPrompt = null;
 
@@ -313,10 +353,14 @@ const elForm = document.getElementById("form-prono");
 const elSwap = document.getElementById("btn-swap");
 const elToday = document.getElementById("btn-today");
 const elInstall = document.getElementById("btn-install");
+const elDayBox = document.getElementById("day-matches-box");
+const elDayTitle = document.getElementById("day-matches-title");
+const elDayList = document.getElementById("day-matches-list");
 
 const elResMatch = document.getElementById("res-match");
 const elResMsg = document.getElementById("res-message");
 const elResBody = document.getElementById("res-body");
+const elResActual = document.getElementById("res-actual");
 const elBarHome = document.getElementById("bar-home");
 const elBarDraw = document.getElementById("bar-draw");
 const elBarAway = document.getElementById("bar-away");
@@ -335,6 +379,158 @@ function pct(v) {
   return `${Math.round(v * 100)}%`;
 }
 
+function escapeAttr(s) {
+  return s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function getTeamsForDate(dateStr) {
+  const sameSeason = allMatches.filter((m) => m.season === (allMatches.find((x) => x.dateStr >= dateStr) || allMatches[allMatches.length - 1]).season);
+  const set = new Set(sameSeason.map((m) => m.h));
+  for (const t of currentTeams) set.add(t);
+  return Array.from(set).sort((a, b) => a.localeCompare(b));
+}
+
+function getMatchesForDate(dateStr) {
+  const map = new Map();
+  // 1) Matchs deja joues a cette date (avec score reel)
+  for (const m of allMatches) {
+    if (m.dateStr === dateStr) {
+      map.set(`${m.h}|${m.a}`, {
+        dateStr: m.dateStr,
+        h: m.h,
+        a: m.a,
+        badge: `${m.bh}-${m.ba}`,
+        played: true,
+        bh: m.bh,
+        ba: m.ba,
+      });
+    }
+  }
+  // 2) Matchs programmes dans le calendrier a cette date
+  for (const f of allFixtures) {
+    if (f.dateStr === dateStr && !map.has(`${f.h}|${f.a}`)) {
+      map.set(`${f.h}|${f.a}`, {
+        dateStr: f.dateStr,
+        h: f.h,
+        a: f.a,
+        badge: f.time || "À jouer",
+        played: false,
+      });
+    }
+  }
+  return Array.from(map.values());
+}
+
+function getUpcomingFixtures(fromDateStr, limit = 10) {
+  const upcoming = allFixtures.filter((f) => f.dateStr >= fromDateStr);
+  const source = upcoming.length ? upcoming : allFixtures.slice(-limit);
+  return source.slice(0, limit).map((f) => ({
+    dateStr: f.dateStr,
+    h: f.h,
+    a: f.a,
+    badge: `${formatShortFR(f.dateStr)}${f.time ? " • " + f.time : ""}`,
+    played: false,
+  }));
+}
+
+function populateSelectsForDate(dateStr, dayMatches, preserveSelection = true) {
+  const prevHome = elHome.value;
+  const prevAway = elAway.value;
+  const allTeams = getTeamsForDate(dateStr);
+  const dayTeamSet = new Set();
+  for (const m of dayMatches) {
+    dayTeamSet.add(m.h);
+    dayTeamSet.add(m.a);
+  }
+  const dayTeams = Array.from(dayTeamSet).sort((a, b) => a.localeCompare(b));
+  const otherTeams = allTeams.filter((t) => !dayTeamSet.has(t));
+
+  let html = "";
+  if (dayTeams.length) {
+    html += `<optgroup label="Matchs du ${formatFR(dateStr)}">`;
+    html += dayTeams.map((t) => `<option value="${escapeAttr(t)}">${escapeAttr(t)}</option>`).join("");
+    html += `</optgroup>`;
+    html += `<optgroup label="Toutes les équipes">`;
+    html += otherTeams.map((t) => `<option value="${escapeAttr(t)}">${escapeAttr(t)}</option>`).join("");
+    html += `</optgroup>`;
+  } else {
+    html = allTeams.map((t) => `<option value="${escapeAttr(t)}">${escapeAttr(t)}</option>`).join("");
+  }
+
+  elHome.innerHTML = html;
+  elAway.innerHTML = html;
+
+  if (preserveSelection && prevHome && allTeams.includes(prevHome) && prevAway && allTeams.includes(prevAway) && !dayMatches.length) {
+    elHome.value = prevHome;
+    elAway.value = prevAway;
+  } else if (dayMatches.length) {
+    elHome.value = dayMatches[0].h;
+    elAway.value = dayMatches[0].a;
+  } else if (allTeams.length > 1) {
+    elHome.value = allTeams[0];
+    elAway.value = allTeams[1];
+  }
+}
+
+function highlightActiveChip() {
+  const h = elHome.value;
+  const a = elAway.value;
+  const d = elDate.value;
+  for (const btn of elDayList.querySelectorAll(".match-chip")) {
+    const active = btn.dataset.h === h && btn.dataset.a === a && btn.dataset.date === d;
+    btn.classList.toggle("active", active);
+  }
+}
+
+function renderDayMatches(dateStr, autoSelectFirst = false) {
+  const dayMatches = getMatchesForDate(dateStr);
+  populateSelectsForDate(dateStr, dayMatches, !autoSelectFirst);
+
+  let items = dayMatches;
+  let title = `Matchs du ${formatFR(dateStr)} (${dayMatches.length})`;
+  if (!items.length) {
+    items = getUpcomingFixtures(dateStr, 10);
+    if (items.length) {
+      title = `Aucun match le ${formatFR(dateStr)} • Matchs du calendrier`;
+    }
+  }
+
+  if (!items.length) {
+    elDayBox.hidden = true;
+    elDayList.innerHTML = "";
+    return;
+  }
+
+  elDayBox.hidden = false;
+  elDayTitle.textContent = title;
+  elDayList.innerHTML = items
+    .map(
+      (m) =>
+        `<button type="button" class="match-chip" data-date="${escapeAttr(m.dateStr)}" data-h="${escapeAttr(m.h)}" data-a="${escapeAttr(m.a)}">
+          <span class="match-chip-teams">${escapeAttr(m.h)} - ${escapeAttr(m.a)}</span>
+          <span class="match-chip-badge">${escapeAttr(m.badge)}</span>
+        </button>`
+    )
+    .join("");
+
+  for (const btn of elDayList.querySelectorAll(".match-chip")) {
+    btn.addEventListener("click", () => {
+      const targetDate = btn.dataset.date;
+      if (targetDate !== elDate.value) {
+        elDate.value = targetDate;
+        populateSelectsForDate(targetDate, getMatchesForDate(targetDate), false);
+        updateRankingForDate(targetDate);
+      }
+      elHome.value = btn.dataset.h;
+      elAway.value = btn.dataset.a;
+      highlightActiveChip();
+      runPrediction();
+    });
+  }
+
+  highlightActiveChip();
+}
+
 function renderRanking(eloMap) {
   const sorted = Array.from(eloMap.entries())
     .filter(([team]) => currentTeams.includes(team))
@@ -342,7 +538,7 @@ function renderRanking(eloMap) {
   elEloBody.innerHTML = sorted
     .map(
       ([team, rating], idx) =>
-        `<tr><td>${idx + 1}</td><td>${team}</td><td class="num">${Math.round(rating)}</td></tr>`
+        `<tr><td>${idx + 1}</td><td>${escapeAttr(team)}</td><td class="num">${Math.round(rating)}</td></tr>`
     )
     .join("");
 }
@@ -366,6 +562,7 @@ function showError(title, msg) {
   elResMsg.textContent = msg;
   elResMsg.hidden = false;
   elResBody.hidden = true;
+  elResActual.hidden = true;
 }
 
 function runPrediction() {
@@ -390,6 +587,14 @@ function runPrediction() {
     elResMsg.hidden = true;
     elResBody.hidden = false;
 
+    const played = allMatches.find((m) => m.dateStr === r.dateStr && m.h === r.home && m.a === r.away);
+    if (played) {
+      elResActual.textContent = `Score réel enregistré : ${played.bh} - ${played.ba}`;
+      elResActual.hidden = false;
+    } else {
+      elResActual.hidden = true;
+    }
+
     elBarHome.style.width = `${(r.mix[0] * 100).toFixed(2)}%`;
     elBarDraw.style.width = `${(r.mix[1] * 100).toFixed(2)}%`;
     elBarAway.style.width = `${(r.mix[2] * 100).toFixed(2)}%`;
@@ -412,6 +617,7 @@ function runPrediction() {
       `Poisson DC+SoT ${pct(r.poisson[0])}/${pct(r.poisson[1])}/${pct(r.poisson[2])}`;
 
     renderRanking(r.eloMap);
+    highlightActiveChip();
   } catch (err) {
     showError("Erreur de prédiction", err.message);
   }
@@ -421,22 +627,26 @@ async function init() {
   elDate.value = todayISO();
 
   try {
-    const res = await fetch(DATA_URL, { cache: "no-store" });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const text = await res.text();
-    allMatches = parseCSV(text);
+    const [resData, resCal] = await Promise.all([
+      fetch(DATA_URL, { cache: "no-store" }),
+      fetch(CAL_URL, { cache: "no-store" }).catch(() => null),
+    ]);
+    if (!resData.ok) throw new Error(`HTTP ${resData.status}`);
+    allMatches = parseCSV(await resData.text());
     if (!allMatches.length) throw new Error("Fichier CSV vide.");
+
+    if (resCal && resCal.ok) {
+      allFixtures = parseCalendrier(await resCal.text());
+    }
 
     const last = allMatches[allMatches.length - 1];
     const teamSet = new Set(allMatches.filter((m) => m.season === last.season).map((m) => m.h));
     currentTeams = Array.from(teamSet).sort((x, y) => x.localeCompare(y));
 
-    const opts = currentTeams.map((t) => `<option value="${t}">${t}</option>`).join("");
-    elHome.innerHTML = opts;
-    elAway.innerHTML = opts;
-    if (currentTeams.length > 1) elAway.selectedIndex = 1;
+    const calTxt = allFixtures.length ? ` • ${allFixtures.length} matchs au calendrier` : "";
+    elStatus.textContent = `${allMatches.length} matchs • Données jusqu'au ${formatFR(last.dateStr)}${calTxt}`;
 
-    elStatus.textContent = `${allMatches.length} matchs chargés • Saison ${last.season} • Données jusqu'au ${formatFR(last.dateStr)}`;
+    renderDayMatches(elDate.value, true);
     updateRankingForDate(elDate.value);
   } catch (err) {
     elStatus.textContent = `Erreur de chargement des données (${err.message}).`;
@@ -448,18 +658,27 @@ async function init() {
     runPrediction();
   });
 
+  elHome.addEventListener("change", highlightActiveChip);
+  elAway.addEventListener("change", highlightActiveChip);
+
   elSwap.addEventListener("click", () => {
     const tmp = elHome.value;
     elHome.value = elAway.value;
     elAway.value = tmp;
+    highlightActiveChip();
   });
 
   elToday.addEventListener("click", () => {
     elDate.value = todayISO();
+    renderDayMatches(elDate.value, true);
     updateRankingForDate(elDate.value);
   });
 
-  elDate.addEventListener("change", () => updateRankingForDate(elDate.value));
+  elDate.addEventListener("change", () => {
+    if (!elDate.value) return;
+    renderDayMatches(elDate.value, true);
+    updateRankingForDate(elDate.value);
+  });
 
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("./sw.js").catch(() => {});

@@ -123,6 +123,16 @@ class TestBotPL(unittest.TestCase):
         self.assertEqual(len(fusion), 1)
         self.assertEqual(ajouts, 0)
 
+        sample_fix = (
+            "Div,Date,Time,HomeTeam,AwayTeam\n"
+            "E0,27/12/2026,14:00,Coventry,Chelsea\n"
+            "E0,27/12/2026,14:00,Coventry,Chelsea\n"
+            "E1,27/12/2026,15:00,Norwich,Watford\n"
+        )
+        cal = maj_donnees.parser_calendrier_fd(sample_fix)
+        self.assertEqual(len(cal), 1)
+        self.assertEqual(cal[0], {"Date": "2026-12-27", "Time": "14:00", "HomeTeam": "Coventry", "AwayTeam": "Chelsea"})
+
     def test_gui_tkinter(self):
         captured = {}
         orig_mainloop = tk.Tk.mainloop
@@ -192,8 +202,12 @@ class TestBotPL(unittest.TestCase):
         for icon in manifest["icons"]:
             path = os.path.join(docs, icon["src"].lstrip("./"))
             self.assertTrue(os.path.exists(path), f"Icone manquante : {path}")
-        for rel in ("index.html", "style.css", "app.js", "sw.js", "data/PL_matchs_2023_2026.csv"):
+        for rel in ("index.html", "style.css", "app.js", "sw.js", "data/PL_matchs_2023_2026.csv", "data/PL_calendrier.csv"):
             self.assertTrue(os.path.exists(os.path.join(docs, rel)), f"Fichier manquant : {rel}")
+        with open(os.path.join(RACINE, "PL_calendrier.csv"), "rb") as f1, open(
+            os.path.join(docs, "data", "PL_calendrier.csv"), "rb"
+        ) as f2:
+            self.assertEqual(f1.read(), f2.read())
         with open(os.path.join(RACINE, "PL_matchs_2023_2026.csv"), "rb") as f1, open(
             os.path.join(docs, "data", "PL_matchs_2023_2026.csv"), "rb"
         ) as f2:

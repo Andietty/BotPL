@@ -1,4 +1,4 @@
-const CACHE_NAME = "botpl-v2";
+const CACHE_NAME = "botpl-v3";
 const SHELL_FILES = [
   "./",
   "./index.html",
@@ -9,7 +9,7 @@ const SHELL_FILES = [
   "./icon-192.png",
   "./icon-512.png",
 ];
-const DATA_URL_PART = "PL_matchs_2023_2026.csv";
+const DATA_URL_PARTS = ["PL_matchs_2023_2026.csv", "PL_calendrier.csv"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -29,10 +29,9 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
-  const isData = event.request.url.includes(DATA_URL_PART);
+  const isData = DATA_URL_PARTS.some((part) => event.request.url.includes(part));
 
   if (isData) {
-    // Reseau prioritaire pour toujours recuperer les derniers matchs mis a jour
     event.respondWith(
       fetch(event.request)
         .then((res) => {

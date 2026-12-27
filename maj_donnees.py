@@ -16,12 +16,16 @@ from datetime import date, datetime
 RACINE = os.path.dirname(os.path.abspath(__file__))
 CSV_LOCAL = os.path.join(RACINE, "PL_matchs_2023_2026.csv")
 CSV_WEB = os.path.join(RACINE, "docs", "data", "PL_matchs_2023_2026.csv")
+CAL_LOCAL = os.path.join(RACINE, "PL_calendrier.csv")
+CAL_WEB = os.path.join(RACINE, "docs", "data", "PL_calendrier.csv")
+URL_FIXTURES = "https://www.football-data.co.uk/fixtures.csv"
 
 COLONNES = [
     "Season", "Date", "HomeTeam", "AwayTeam", "FTHG", "FTAG", "FTR",
     "HTHG", "HTAG", "HTR", "Referee", "HS", "AS", "HST", "AST",
     "HF", "AF", "HC", "AC", "HY", "AY", "HR", "AR",
 ]
+COLONNES_CAL = ["Date", "Time", "HomeTeam", "AwayTeam"]
 
 
 def saisons_a_telecharger(aujourd_hui=None, debut=2023):
@@ -102,6 +106,55 @@ def ecrire_csv(chemin, lignes):
         w.writerows(lignes)
 
 
+def parser_calendrier_fd(contenu_texte):
+    """Extrait les prochains matchs de Premier League (Div=E0) depuis fixtures.csv."""
+    lignes = []
+    vus = set()
+    reader = csv.DictReader(io.StringIO(contenu_texte.lstrip("\ufeff")))
+    for r in reader:
+        if (r.get("Div") or "").strip() != "E0":
+            continue
+        home = (r.get("HomeTeam") or "").strip()
+        away = (r.get("AwayTeam") or "").strip()
+        d_iso = convertir_date_fd(r.get("Date"))
+        heure = (r.get("Time") or "").strip()
+        if not (home and away and d_iso):
+            continue
+        cle = (d_iso, home, away)
+        if cle in vus:
+            continue
+        vus.add(cle)
+        lignes.append({"Date": d_iso, "Time": heure, "HomeTeam": home, "AwayTeam": away})
+    return sorted(lignes, key=lambda x: (x["Date"], x["Time"], x["HomeTeam"], x["AwayTeam"]))
+
+
+def ecrire_calendrier(chemin, lignes):
+    os.makedirs(os.path.dirname(chemin), exist_ok=True)
+    with open(chemin, "w", encoding="utf-8", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=COLONNES_CAL)
+        w.writeheader()
+        w.writerows(lignes)
+
+
+def mettre_a_jour_calendrier():
+    try:
+        texte = telecharger(URL_FIXTURES)
+        lignes = parser_calendrier_fd(texte)
+        if not lignes:
+            print("[INFO] Aucun match Premier League trouve dans fixtures.csv.")
+            return 0
+        ecrire_calendrier(CAL_LOCAL, lignes)
+        ecrire_calendrier(CAL_WEB, lignes)
+        print(f"[OK] Calendrier : {len(lignes)} matchs a venir enregistres ({URL_FIXTURES})")
+        return len(lignes)
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        print(f"[IGNORE] Calendrier inaccessible ({e})")
+        if os.path.exists(CAL_LOCAL) and not os.path.exists(CAL_WEB):
+            os.makedirs(os.path.dirname(CAL_WEB), exist_ok=True)
+            shutil.copy2(CAL_LOCAL, CAL_WEB)
+        return 0
+
+
 def telecharger(url, timeout=20):
     req = urllib.request.Request(url, headers={"User-Agent": "BotPL-Updater/1.0"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -123,18 +176,20 @@ def mettre_a_jour():
         except (urllib.error.URLError, TimeoutError, OSError) as e:
             print(f"[IGNORE] {label} inaccessible ({e})")
 
+    ajouts = 0
     if succes == 0:
         print("Aucune saison n'a pu etre telechargee. Base existante conservee.")
         if os.path.exists(CSV_LOCAL) and not os.path.exists(CSV_WEB):
             os.makedirs(os.path.dirname(CSV_WEB), exist_ok=True)
             shutil.copy2(CSV_LOCAL, CSV_WEB)
-        return 0
+    else:
+        fusion, ajouts = fusionner_matchs(existants, nouveaux)
+        ecrire_csv(CSV_LOCAL, fusion)
+        ecrire_csv(CSV_WEB, fusion)
+        derniere = fusion[-1]["Date"] if fusion else "aucune"
+        print(f"Termine : {len(fusion)} matchs au total (+{ajouts} nouveaux), derniere date : {derniere}")
 
-    fusion, ajouts = fusionner_matchs(existants, nouveaux)
-    ecrire_csv(CSV_LOCAL, fusion)
-    ecrire_csv(CSV_WEB, fusion)
-    derniere = fusion[-1]["Date"] if fusion else "aucune"
-    print(f"Termine : {len(fusion)} matchs au total (+{ajouts} nouveaux), derniere date : {derniere}")
+    mettre_a_jour_calendrier()
     return ajouts
 
 
