@@ -7,12 +7,12 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="description" content="Prédictions Premier League (Elo + Poisson Dixon-Coles + tirs cadrés) avec mise à jour automatique." />
-  <title>BotPL — Prédiction Premier League</title>
+  <meta name="description" content="Prédictions multi-ligues v3 (Elo adaptatif + Poisson Dixon-Coles + tirs cadres/totaux) et combiné proposé." />
+  <title>BotPL v3 — Prédiction Multi-Ligues</title>
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
   <link rel="apple-touch-icon" href="./icon-192.png" />
-  <link rel="stylesheet" href="./style.css?v=5" />
+  <link rel="stylesheet" href="./style.css?v=6" />
 </head>
 <body>
   <main class="container">
@@ -20,17 +20,22 @@
       <div class="brand">
         <img src="./icon.svg" alt="BotPL" class="logo" />
         <div class="brand-text">
-          <h1>BotPL</h1>
-          <p class="subtitle">Prédiction Premier League</p>
+          <h1>BotPL <span class="badge-ver">v3</span></h1>
+          <p class="subtitle">5 championnats européens</p>
         </div>
       </div>
       <button id="btn-install" class="btn-install" hidden>Installer</button>
     </header>
 
     <section class="card">
-      <p id="data-status" class="status">Chargement des données…</p>
+      <p id="data-status" class="status">Chargement des championnats…</p>
 
       <form id="form-prono" autocomplete="off">
+        <div class="field league-field">
+          <label for="select-league">Compétition</label>
+          <select id="select-league" required></select>
+        </div>
+
         <div class="date-row">
           <div class="field date-field">
             <label for="input-date">Date du pronostic</label>
@@ -58,12 +63,15 @@
           </div>
         </div>
 
-        <button type="submit" id="btn-predict" class="btn-primary">Prédire</button>
+        <div class="actions-row">
+          <button type="submit" id="btn-predict" class="btn-primary">Prédire</button>
+          <button type="button" id="btn-add-combine" class="btn-secondary btn-add-combine">+ Combiné</button>
+        </div>
       </form>
     </section>
 
     <section id="result-card" class="card result-card">
-      <h2 id="res-match">Choisissez deux équipes et une date</h2>
+      <h2 id="res-match">Choisissez une ligue, deux équipes et une date</h2>
       <p id="res-message" class="muted">Touchez un match du jour ou cliquez sur « Prédire ».</p>
 
       <div id="res-body" hidden>
@@ -88,7 +96,7 @@
           </div>
           <div class="prob-item">
             <span class="dot dot-away"></span>
-            <span id="lbl-away" class="team-lbl">Extérieur</span>
+            <span class="team-lbl">Extérieur</span>
             <strong id="pct-away">—</strong>
           </div>
         </div>
@@ -117,6 +125,54 @@
       </div>
     </section>
 
+    <section id="combine-card" class="card combine-card">
+      <div class="combine-head">
+        <div>
+          <h2>Combiné proposé</h2>
+          <p class="subtitle">Sélectionnez 2 à 4 matchs du calendrier</p>
+        </div>
+        <button type="button" id="btn-clear-combine" class="btn-secondary btn-small">Vider</button>
+      </div>
+
+      <p id="combine-warning" class="warning-banner">Aucune garantie de gain.</p>
+
+      <div id="combine-picker" class="combine-picker" hidden>
+        <p class="day-matches-title">Matchs du calendrier disponibles</p>
+        <div id="combine-calendar-list" class="match-list"></div>
+      </div>
+
+      <p id="combine-empty" class="muted">Ajoutez 2 à 4 matchs ci-dessus ou via le bouton « + Combiné ».</p>
+
+      <div id="combine-body" hidden>
+        <div class="table-wrap">
+          <table id="combine-table">
+            <thead>
+              <tr>
+                <th>Match</th>
+                <th>Simple</th>
+                <th>Double chance</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+
+        <div class="combine-totals">
+          <div class="stat-box">
+            <span class="stat-label">Probabilité combinée (simple)</span>
+            <strong id="comb-simple">—</strong>
+            <span id="comb-simple-odd" class="sub-odd"></span>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">Probabilité combinée (double chance)</span>
+            <strong id="comb-double">—</strong>
+            <span id="comb-double-odd" class="sub-odd"></span>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <details class="card ranking-card">
       <summary>Classement Elo à la date choisie</summary>
       <div class="table-wrap">
@@ -134,10 +190,10 @@
     </details>
 
     <footer class="footer">
-      Modèle Elo + Poisson Dixon-Coles + proxy tirs cadrés • À titre statistique uniquement.
+      BotPL v3 • Elo adaptatif + Poisson Dixon-Coles + tirs cadrés/totaux • Aucune garantie de gain.
     </footer>
   </main>
 
-  <script src="./app.js?v=5"></script>
+  <script src="./app.js?v=6"></script>
 </body>
 </html>

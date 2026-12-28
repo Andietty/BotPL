@@ -1,14 +1,27 @@
-// Moteur BotPL v2 (Elo + Poisson Dixon-Coles + proxy tirs cadres)
+// Moteur BotPL v3 (Elo adaptatif + Poisson Dixon-Coles + proxy tirs cadres / tirs totaux)
 // Parite exacte avec bot.py
 
-const DC_RHO = -0.10;
-const SOT_POIDS = 0.25;
+const DC_RHO = -0.12;
+const SOT_POIDS = 0.35;
+const SH_POIDS = 0.15;
 const ELO_REGRESSION = 0.15;
-const POIDS_ELO = 0.40;
-const POISSON_DEMI_VIE = 365;
-const POISSON_PRUDENCE = 6;
-const DATA_URL = "./data/PL_matchs_2023_2026.csv";
-const CAL_URL = "./data/PL_calendrier.csv";
+const POIDS_ELO = 0.35;
+const POISSON_DEMI_VIE = 420;
+const POISSON_PRUDENCE = 8;
+const DRAW_SCALE = 1.18;
+const DRAW_FENETRE = 400;
+const DRAW_MIN = 0.20;
+const DRAW_MAX = 0.42;
+
+const LIGUES = [
+  { code: "E0", nom: "Premier League", fichier: "./data/ligues/Premier_League.csv" },
+  { code: "SP1", nom: "La Liga", fichier: "./data/ligues/La_Liga.csv" },
+  { code: "I1", nom: "Serie A", fichier: "./data/ligues/Serie_A.csv" },
+  { code: "D1", nom: "Bundesliga", fichier: "./data/ligues/Bundesliga.csv" },
+  { code: "F1", nom: "Ligue 1", fichier: "./data/ligues/Ligue_1.csv" },
+];
+const CAL_MULTI_URL = "./data/calendrier.csv";
+const CAL_PL_URL = "./data/PL_calendrier.csv";
 
 function parseISODate(iso) {
   const [y, m, d] = iso.split("-").map(Number);
@@ -46,6 +59,8 @@ function parseCSV(text) {
   const iFTAG = idx("FTAG");
   const iHST = idx("HST");
   const iAST = idx("AST");
+  const iHS = idx("HS");
+  const iAS = idx("AS");
 
   const rows = [];
   for (let i = 1; i < lines.length; i++) {
@@ -55,8 +70,11 @@ function parseCSV(text) {
     const h = (cols[iH] || "").trim();
     const a = (cols[iA] || "").trim();
     if (!dStr || !h || !a) continue;
-    const hstRaw = iHST >= 0 ? (cols[iHST] || "").trim() : "";
-    const astRaw = iAST >= 0 ? (cols[iAST] || "").trim() : "";
+    const num = (ix) => {
+      if (ix < 0) return null;
+      const raw = (cols[ix] || "").trim();
+      return raw === "" ? null : parseFloat(raw);
+    };
     rows.push({
       dateStr: dStr,
       dateMs: parseISODate(dStr),
@@ -65,8 +83,10 @@ function parseCSV(text) {
       a,
       bh: parseInt(cols[iFTHG], 10),
       ba: parseInt(cols[iFTAG], 10),
-      hst: hstRaw === "" ? null : parseFloat(hstRaw),
-      ast: astRaw === "" ? null : parseFloat(astRaw),
+      hst: num(iHST),
+      ast: num(iAST),
+      hs: num(iHS),
+      as: num(iAS),
     });
   }
   rows.sort((x, y) =>
@@ -79,10 +99,11 @@ function parseCSV(text) {
   return rows;
 }
 
-function parseCalendrier(text) {
+function parseCalendrier(text, defaultDiv = "E0") {
   const lines = text.replace(/^\uFEFF/, "").trim().split(/\r?\n/);
   if (lines.length < 2) return [];
   const headers = lines[0].split(",").map((h) => h.trim());
+  const iDiv = headers.indexOf("Div");
   const iDate = headers.indexOf("Date");
   const iTime = headers.indexOf("Time");
   const iH = headers.indexOf("HomeTeam");
@@ -96,6 +117,7 @@ function parseCalendrier(text) {
     const a = (cols[iA] || "").trim();
     if (!dateStr || !h || !a) continue;
     rows.push({
+      div: iDiv >= 0 ? (cols[iDiv] || "").trim() || defaultDiv : defaultDiv,
       dateStr,
       time: iTime >= 0 ? (cols[iTime] || "").trim() : "",
       h,
@@ -107,9 +129,22 @@ function parseCalendrier(text) {
       ? x.dateStr.localeCompare(y.dateStr)
       : x.time !== y.time
       ? x.time.localeCompare(y.time)
+      : x.div !== y.div
+      ? x.div.localeCompare(y.div)
       : x.h.localeCompare(y.h)
   );
   return rows;
+}
+
+function drawCAdaptatif(passes) {
+  const rec = passes.slice(-DRAW_FENETRE);
+  if (!rec.length) return 0.30;
+  let nuls = 0;
+  for (const m of rec) {
+    if (m.bh === m.ba) nuls++;
+  }
+  const drEmp = nuls / rec.length;
+  return Math.min(DRAW_MAX, Math.max(DRAW_MIN, drEmp * DRAW_SCALE));
 }
 
 class Elo {
@@ -154,9 +189,9 @@ class Elo {
     this.n.set(a, ra - gain);
   }
 
-  probas(h, a) {
+  probas(h, a, drawC = 0.30) {
     const e = 1.0 / (1.0 + Math.pow(10.0, (this.note(a) - this.note(h) - this.av) / 400.0));
-    const nul = 0.30 * (1.0 - Math.pow(Math.abs(2.0 * e - 1.0), 2));
+    const nul = drawC * (1.0 - Math.pow(Math.abs(2.0 * e - 1.0), 2));
     const v = Math.min(Math.max(e - nul / 2.0, 0.02), 0.96);
     const d = Math.max(1.0 - v - nul, 0.02);
     const s = v + nul + d;
@@ -181,7 +216,7 @@ function factorial(n) {
 
 const FACT = Array.from({ length: 11 }, (_, i) => factorial(i));
 
-function poissonFit(passes, dateMs, demiVie = POISSON_DEMI_VIE, prudence = POISSON_PRUDENCE, sotW = SOT_POIDS) {
+function poissonFit(passes, dateMs, demiVie = POISSON_DEMI_VIE, prudence = POISSON_PRUDENCE, sotW = SOT_POIDS, shW = SH_POIDS) {
   const MS_PER_DAY = 86400000;
   const w = passes.map((m) => Math.pow(0.5, Math.max(0, (dateMs - m.dateMs) / MS_PER_DAY) / demiVie));
   let sw = 0;
@@ -202,27 +237,44 @@ function poissonFit(passes, dateMs, demiVie = POISSON_DEMI_VIE, prudence = POISS
   const ma = maNum / sw;
   const eq = Array.from(eqSet);
 
+  const gw = 1.0 - sotW - shW;
   let bhEff = passes.map((m) => m.bh);
   let baEff = passes.map((m) => m.ba);
 
-  if (sotW > 0.0) {
-    let sh = 0, sa = 0, gh = 0, ga = 0;
+  if (sotW > 0.0 || shW > 0.0) {
+    let shTot = 0, saTot = 0, ghSot = 0, gaSot = 0;
+    let thTot = 0, taTot = 0, ghSh = 0, gaSh = 0;
     for (let idx = 0; idx < passes.length; idx++) {
       const m = passes[idx];
+      const x = w[idx];
       if (m.hst !== null && m.ast !== null) {
-        const x = w[idx];
-        sh += x * m.hst;
-        sa += x * m.ast;
-        gh += x * m.bh;
-        ga += x * m.ba;
+        shTot += x * m.hst;
+        saTot += x * m.ast;
+        ghSot += x * m.bh;
+        gaSot += x * m.ba;
+      }
+      if (m.hs !== null && m.as !== null) {
+        thTot += x * m.hs;
+        taTot += x * m.as;
+        ghSh += x * m.bh;
+        gaSh += x * m.ba;
       }
     }
-    if (sh > 0 && sa > 0) {
-      const echH = gh / sh;
-      const echA = ga / sa;
-      bhEff = passes.map((m) => (m.hst !== null ? (1.0 - sotW) * m.bh + sotW * m.hst * echH : m.bh));
-      baEff = passes.map((m) => (m.ast !== null ? (1.0 - sotW) * m.ba + sotW * m.ast * echA : m.ba));
-    }
+    const echSotH = shTot > 0 ? ghSot / shTot : 0.0;
+    const echSotA = saTot > 0 ? gaSot / saTot : 0.0;
+    const echShH = thTot > 0 ? ghSh / thTot : 0.0;
+    const echShA = taTot > 0 ? gaSh / taTot : 0.0;
+
+    bhEff = passes.map((m) =>
+      gw * m.bh +
+      (sotW > 0 && m.hst !== null && shTot > 0 ? sotW * m.hst * echSotH : sotW * m.bh) +
+      (shW > 0 && m.hs !== null && thTot > 0 ? shW * m.hs * echShH : shW * m.bh)
+    );
+    baEff = passes.map((m) =>
+      gw * m.ba +
+      (sotW > 0 && m.ast !== null && saTot > 0 ? sotW * m.ast * echSotA : sotW * m.ba) +
+      (shW > 0 && m.as !== null && taTot > 0 ? shW * m.as * echShA : shW * m.ba)
+    );
   }
 
   let att = new Map(eq.map((e) => [e, 1.0]));
@@ -291,8 +343,8 @@ function poissonProbas(mod, h, a, rho = DC_RHO) {
   };
 }
 
-function calculerPrediction(matchs, h, a, dateStr) {
-  if (!matchs.length) throw new Error("Aucun match disponible.");
+function calculerPrediction(matchs, h, a, dateStr, ligueCode = "E0") {
+  if (!matchs || !matchs.length) throw new Error("Aucun match disponible pour cette ligue.");
   const dateMs = parseISODate(dateStr);
   const derniereBase = matchs[matchs.length - 1].dateStr;
   const modeHistorique = dateStr <= derniereBase;
@@ -308,9 +360,10 @@ function calculerPrediction(matchs, h, a, dateStr) {
     elo.apprendre(m.h, m.a, m.bh, m.ba, m.season === premiere, m.season);
   }
 
+  const drawC = drawCAdaptatif(subset);
   const mod = poissonFit(subset, dateMs);
   const pRes = poissonProbas(mod, h, a, DC_RHO);
-  const pe = elo.probas(h, a);
+  const pe = elo.probas(h, a, drawC);
   const pp = pRes.probas;
   const mix = [
     POIDS_ELO * pe[0] + (1 - POIDS_ELO) * pp[0],
@@ -319,6 +372,7 @@ function calculerPrediction(matchs, h, a, dateStr) {
   ];
 
   return {
+    ligue: ligueCode,
     home: h,
     away: a,
     dateStr,
@@ -336,16 +390,49 @@ function calculerPrediction(matchs, h, a, dateStr) {
     eloHome: elo.note(h),
     eloAway: elo.note(a),
     eloMap: elo.n,
+    drawC,
   };
 }
 
+function analyserCombine(predictions) {
+  let prodSimple = 1.0;
+  let prodDouble = 1.0;
+  const lignes = predictions.map((r) => {
+    const [ph, pd, pa] = r.mix;
+    const simples = [
+      { code: "1", label: r.home, prob: ph },
+      { code: "N", label: "Nul", prob: pd },
+      { code: "2", label: r.away, prob: pa },
+    ].sort((x, y) => y.prob - x.prob);
+    const doubles = [
+      { code: "1N", label: `${r.home} ou nul`, prob: ph + pd },
+      { code: "12", label: `${r.home} ou ${r.away}`, prob: ph + pa },
+      { code: "N2", label: `${r.away} ou nul`, prob: pd + pa },
+    ].sort((x, y) => y.prob - x.prob);
+
+    prodSimple *= simples[0].prob;
+    prodDouble *= doubles[0].prob;
+    return {
+      home: r.home,
+      away: r.away,
+      dateStr: r.dateStr,
+      ligue: r.ligue,
+      simple: simples[0],
+      double: doubles[0],
+    };
+  });
+  return { lignes, prodSimple, prodDouble };
+}
+
 // ---------- UI ----------
-let allMatches = [];
+const leagueData = new Map();
 let allFixtures = [];
-let currentTeams = [];
+let activeLeague = "E0";
+let combineItems = [];
 let deferredPrompt = null;
 
 const elStatus = document.getElementById("data-status");
+const elLeague = document.getElementById("select-league");
 const elHome = document.getElementById("select-home");
 const elAway = document.getElementById("select-away");
 const elDate = document.getElementById("input-date");
@@ -353,6 +440,8 @@ const elForm = document.getElementById("form-prono");
 const elSwap = document.getElementById("btn-swap");
 const elToday = document.getElementById("btn-today");
 const elInstall = document.getElementById("btn-install");
+const elAddCombine = document.getElementById("btn-add-combine");
+const elClearCombine = document.getElementById("btn-clear-combine");
 const elDayBox = document.getElementById("day-matches-box");
 const elDayTitle = document.getElementById("day-matches-title");
 const elDayList = document.getElementById("day-matches-list");
@@ -377,68 +466,80 @@ const elTopScoresList = document.getElementById("top-scores-list");
 const elMeta = document.getElementById("res-meta");
 const elEloBody = document.querySelector("#elo-table tbody");
 
+const elCombPicker = document.getElementById("combine-picker");
+const elCombCalList = document.getElementById("combine-calendar-list");
+const elCombEmpty = document.getElementById("combine-empty");
+const elCombBody = document.getElementById("combine-body");
+const elCombTableBody = document.querySelector("#combine-table tbody");
+const elCombSimple = document.getElementById("comb-simple");
+const elCombSimpleOdd = document.getElementById("comb-simple-odd");
+const elCombDouble = document.getElementById("comb-double");
+const elCombDoubleOdd = document.getElementById("comb-double-odd");
+
 function pct(v) {
   return `${Math.round(v * 100)}%`;
 }
 
-function escapeAttr(s) {
-  return s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+function pct1(v) {
+  return `${(v * 100).toFixed(1).replace(".", ",")}%`;
 }
 
-function getTeamsForDate(dateStr) {
-  const sameSeason = allMatches.filter((m) => m.season === (allMatches.find((x) => x.dateStr >= dateStr) || allMatches[allMatches.length - 1]).season);
-  const set = new Set(sameSeason.map((m) => m.h));
-  for (const t of currentTeams) set.add(t);
+function escapeAttr(s) {
+  return String(s).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function leagueMatches() {
+  return leagueData.get(activeLeague) || [];
+}
+
+function leagueName(code) {
+  const f = LIGUES.find((l) => l.code === code);
+  return f ? f.nom : code;
+}
+
+function getTeamsForSeason(matchs, dateStr) {
+  if (!matchs.length) return [];
+  const last = matchs[matchs.length - 1];
+  const ref = matchs.find((x) => x.dateStr >= dateStr) || last;
+  const set = new Set(matchs.filter((m) => m.season === ref.season).map((m) => m.h));
+  for (const m of matchs.filter((x) => x.season === last.season)) set.add(m.h);
   return Array.from(set).sort((a, b) => a.localeCompare(b));
 }
 
-function getMatchesForDate(dateStr) {
+function getMatchesForDate(code, dateStr) {
+  const matchs = leagueData.get(code) || [];
   const map = new Map();
-  // 1) Matchs deja joues a cette date (avec score reel)
-  for (const m of allMatches) {
+  for (const m of matchs) {
     if (m.dateStr === dateStr) {
-      map.set(`${m.h}|${m.a}`, {
-        dateStr: m.dateStr,
-        h: m.h,
-        a: m.a,
-        badge: `${m.bh}-${m.ba}`,
-        played: true,
-        bh: m.bh,
-        ba: m.ba,
-      });
+      map.set(`${m.h}|${m.a}`, { div: code, dateStr, h: m.h, a: m.a, badge: `${m.bh}-${m.ba}`, played: true });
     }
   }
-  // 2) Matchs programmes dans le calendrier a cette date
   for (const f of allFixtures) {
-    if (f.dateStr === dateStr && !map.has(`${f.h}|${f.a}`)) {
-      map.set(`${f.h}|${f.a}`, {
-        dateStr: f.dateStr,
-        h: f.h,
-        a: f.a,
-        badge: f.time || "À jouer",
-        played: false,
-      });
+    if (f.div === code && f.dateStr === dateStr && !map.has(`${f.h}|${f.a}`)) {
+      map.set(`${f.h}|${f.a}`, { div: code, dateStr, h: f.h, a: f.a, badge: f.time || "À jouer", played: false });
     }
   }
   return Array.from(map.values());
 }
 
-function getUpcomingFixtures(fromDateStr, limit = 10) {
-  const upcoming = allFixtures.filter((f) => f.dateStr >= fromDateStr);
-  const source = upcoming.length ? upcoming : allFixtures.slice(-limit);
-  return source.slice(0, limit).map((f) => ({
+function getUpcomingForLeague(code, fromDateStr, limit = 10) {
+  const list = allFixtures.filter((f) => f.div === code);
+  const up = list.filter((f) => f.dateStr >= fromDateStr);
+  const src = up.length ? up : list.slice(-limit);
+  return src.slice(0, limit).map((f) => ({
+    div: code,
     dateStr: f.dateStr,
     h: f.h,
     a: f.a,
     badge: `${formatShortFR(f.dateStr)}${f.time ? " • " + f.time : ""}`,
-    played: false,
   }));
 }
 
-function populateSelectsForDate(dateStr, dayMatches, preserveSelection = true) {
-  const prevHome = elHome.value;
-  const prevAway = elAway.value;
-  const allTeams = getTeamsForDate(dateStr);
+function populateSelects(dateStr, dayMatches, autoSelectFirst) {
+  const matchs = leagueMatches();
+  const prevH = elHome.value;
+  const prevA = elAway.value;
+  const allTeams = getTeamsForSeason(matchs, dateStr);
   const dayTeamSet = new Set();
   for (const m of dayMatches) {
     dayTeamSet.add(m.h);
@@ -451,20 +552,18 @@ function populateSelectsForDate(dateStr, dayMatches, preserveSelection = true) {
   if (dayTeams.length) {
     html += `<optgroup label="Matchs du ${formatFR(dateStr)}">`;
     html += dayTeams.map((t) => `<option value="${escapeAttr(t)}">${escapeAttr(t)}</option>`).join("");
-    html += `</optgroup>`;
-    html += `<optgroup label="Toutes les équipes">`;
+    html += `</optgroup><optgroup label="Toutes les équipes">`;
     html += otherTeams.map((t) => `<option value="${escapeAttr(t)}">${escapeAttr(t)}</option>`).join("");
     html += `</optgroup>`;
   } else {
     html = allTeams.map((t) => `<option value="${escapeAttr(t)}">${escapeAttr(t)}</option>`).join("");
   }
-
   elHome.innerHTML = html;
   elAway.innerHTML = html;
 
-  if (preserveSelection && prevHome && allTeams.includes(prevHome) && prevAway && allTeams.includes(prevAway) && !dayMatches.length) {
-    elHome.value = prevHome;
-    elAway.value = prevAway;
+  if (!autoSelectFirst && prevH && allTeams.includes(prevH) && prevA && allTeams.includes(prevA) && !dayMatches.length) {
+    elHome.value = prevH;
+    elAway.value = prevA;
   } else if (dayMatches.length) {
     elHome.value = dayMatches[0].h;
     elAway.value = dayMatches[0].a;
@@ -479,22 +578,33 @@ function highlightActiveChip() {
   const a = elAway.value;
   const d = elDate.value;
   for (const btn of elDayList.querySelectorAll(".match-chip")) {
-    const active = btn.dataset.h === h && btn.dataset.a === a && btn.dataset.date === d;
-    btn.classList.toggle("active", active);
+    btn.classList.toggle("active", btn.dataset.h === h && btn.dataset.a === a && btn.dataset.date === d);
   }
 }
 
+function updateStatus() {
+  const matchs = leagueMatches();
+  if (!matchs.length) {
+    elStatus.textContent = "Données indisponibles pour ce championnat.";
+    elStatus.classList.add("error");
+    return;
+  }
+  elStatus.classList.remove("error");
+  const last = matchs[matchs.length - 1];
+  const nFix = allFixtures.filter((f) => f.div === activeLeague).length;
+  const calTxt = nFix ? ` • ${nFix} matchs au calendrier` : "";
+  elStatus.textContent = `${leagueName(activeLeague)} • ${matchs.length} matchs jusqu'au ${formatFR(last.dateStr)}${calTxt}`;
+}
+
 function renderDayMatches(dateStr, autoSelectFirst = false) {
-  const dayMatches = getMatchesForDate(dateStr);
-  populateSelectsForDate(dateStr, dayMatches, !autoSelectFirst);
+  const dayMatches = getMatchesForDate(activeLeague, dateStr);
+  populateSelects(dateStr, dayMatches, autoSelectFirst);
 
   let items = dayMatches;
   let title = `Matchs du ${formatFR(dateStr)} (${dayMatches.length})`;
   if (!items.length) {
-    items = getUpcomingFixtures(dateStr, 10);
-    if (items.length) {
-      title = `Aucun match le ${formatFR(dateStr)} • Matchs du calendrier`;
-    }
+    items = getUpcomingForLeague(activeLeague, dateStr, 10);
+    if (items.length) title = `Aucun match le ${formatFR(dateStr)} • Calendrier ${leagueName(activeLeague)}`;
   }
 
   if (!items.length) {
@@ -520,7 +630,7 @@ function renderDayMatches(dateStr, autoSelectFirst = false) {
       const targetDate = btn.dataset.date;
       if (targetDate !== elDate.value) {
         elDate.value = targetDate;
-        populateSelectsForDate(targetDate, getMatchesForDate(targetDate), false);
+        populateSelects(targetDate, getMatchesForDate(activeLeague, targetDate), false);
         updateRankingForDate(targetDate);
       }
       elHome.value = btn.dataset.h;
@@ -529,13 +639,18 @@ function renderDayMatches(dateStr, autoSelectFirst = false) {
       runPrediction();
     });
   }
-
   highlightActiveChip();
 }
 
 function renderRanking(eloMap) {
+  const matchs = leagueMatches();
+  if (!matchs.length) {
+    elEloBody.innerHTML = "";
+    return;
+  }
+  const curTeams = getTeamsForSeason(matchs, matchs[matchs.length - 1].dateStr);
   const sorted = Array.from(eloMap.entries())
-    .filter(([team]) => currentTeams.includes(team))
+    .filter(([team]) => curTeams.includes(team))
     .sort((a, b) => b[1] - a[1]);
   elEloBody.innerHTML = sorted
     .map(
@@ -546,9 +661,10 @@ function renderRanking(eloMap) {
 }
 
 function updateRankingForDate(dateStr) {
-  if (!allMatches.length || !dateStr) return;
-  const derniere = allMatches[allMatches.length - 1].dateStr;
-  const subset = dateStr <= derniere ? allMatches.filter((m) => m.dateStr < dateStr) : allMatches;
+  const matchs = leagueMatches();
+  if (!matchs.length || !dateStr) return;
+  const derniere = matchs[matchs.length - 1].dateStr;
+  const subset = dateStr <= derniere ? matchs.filter((m) => m.dateStr < dateStr) : matchs;
   if (!subset.length) {
     elEloBody.innerHTML = "";
     return;
@@ -569,28 +685,25 @@ function showError(title, msg) {
 }
 
 function runPrediction() {
+  const matchs = leagueMatches();
   const h = elHome.value;
   const a = elAway.value;
   const d = elDate.value || todayISO();
-  if (!allMatches.length) {
+  if (!matchs.length) {
     showError("Données indisponibles", "Impossible de calculer sans le fichier des matchs.");
-    return;
+    return null;
   }
-  if (!h || !a) {
-    showError("Sélection incomplète", "Veuillez choisir deux équipes.");
-    return;
-  }
-  if (h === a) {
+  if (!h || !a || h === a) {
     showError("Sélection invalide", "Choisissez deux équipes différentes.");
-    return;
+    return null;
   }
   try {
-    const r = calculerPrediction(allMatches, h, a, d);
-    elResMatch.textContent = `${r.home} - ${r.away} (${formatFR(r.dateStr)})`;
+    const r = calculerPrediction(matchs, h, a, d, activeLeague);
+    elResMatch.textContent = `[${leagueName(activeLeague)}] ${r.home} - ${r.away} (${formatFR(r.dateStr)})`;
     elResMsg.hidden = true;
     elResBody.hidden = false;
 
-    const played = allMatches.find((m) => m.dateStr === r.dateStr && m.h === r.home && m.a === r.away);
+    const played = matchs.find((m) => m.dateStr === r.dateStr && m.h === r.home && m.a === r.away);
     if (played) {
       elResActual.textContent = `Score réel enregistré : ${played.bh} - ${played.ba}`;
       elResActual.hidden = false;
@@ -622,48 +735,182 @@ function runPrediction() {
       : `Base complète (${r.nbMatchs} matchs jusqu'au ${formatFR(r.derniereDate)})`;
     elMeta.textContent =
       `${mode} • Elo ${Math.round(r.eloHome)} vs ${Math.round(r.eloAway)} • ` +
-      `Poisson DC+SoT ${pct(r.poisson[0])}/${pct(r.poisson[1])}/${pct(r.poisson[2])}`;
+      `Poisson DC+xG ${pct(r.poisson[0])}/${pct(r.poisson[1])}/${pct(r.poisson[2])}`;
 
     renderRanking(r.eloMap);
     highlightActiveChip();
+    return r;
   } catch (err) {
     showError("Erreur de prédiction", err.message);
+    return null;
   }
+}
+
+// ---------- Combiné proposé ----------
+function keyOf(r) {
+  return `${r.ligue}|${r.dateStr}|${r.home}|${r.away}`;
+}
+
+function addToCombine(r) {
+  if (!r) return;
+  const k = keyOf(r);
+  const existingIdx = combineItems.findIndex((x) => keyOf(x) === k);
+  if (existingIdx >= 0) {
+    combineItems.splice(existingIdx, 1);
+    renderCombine();
+    return;
+  }
+  if (combineItems.length >= 4) {
+    alert("Maximum 4 matchs dans le combiné. Retirez un match ou cliquez sur « Vider ».");
+    return;
+  }
+  combineItems.push(r);
+  renderCombine();
+}
+
+function renderCombineCalendar() {
+  const from = todayISO();
+  const list = allFixtures.filter((f) => f.div === activeLeague && f.dateStr >= from);
+  const src = list.length ? list : allFixtures.filter((f) => f.div === activeLeague).slice(-10);
+  if (!src.length) {
+    elCombPicker.hidden = true;
+    elCombCalList.innerHTML = "";
+    return;
+  }
+  elCombPicker.hidden = false;
+  const selectedKeys = new Set(combineItems.map(keyOf));
+  elCombCalList.innerHTML = src
+    .slice(0, 12)
+    .map((f) => {
+      const k = `${f.div}|${f.dateStr}|${f.h}|${f.a}`;
+      const active = selectedKeys.has(k) ? " active" : "";
+      return `<button type="button" class="match-chip${active}" data-div="${escapeAttr(f.div)}" data-date="${escapeAttr(f.dateStr)}" data-h="${escapeAttr(f.h)}" data-a="${escapeAttr(f.a)}">
+        <span class="match-chip-teams">${escapeAttr(f.h)} - ${escapeAttr(f.a)}</span>
+        <span class="match-chip-badge">${escapeAttr(formatShortFR(f.dateStr))}${f.time ? " • " + escapeAttr(f.time) : ""}</span>
+      </button>`;
+    })
+    .join("");
+
+  for (const btn of elCombCalList.querySelectorAll(".match-chip")) {
+    btn.addEventListener("click", () => {
+      const code = btn.dataset.div;
+      const m = leagueData.get(code) || [];
+      try {
+        const r = calculerPrediction(m, btn.dataset.h, btn.dataset.a, btn.dataset.date, code);
+        addToCombine(r);
+      } catch (err) {
+        alert(err.message);
+      }
+    });
+  }
+}
+
+function renderCombine() {
+  renderCombineCalendar();
+  if (!combineItems.length) {
+    elCombEmpty.hidden = false;
+    elCombEmpty.textContent = "Ajoutez 2 à 4 matchs ci-dessus ou via le bouton « + Combiné ».";
+    elCombBody.hidden = true;
+    return;
+  }
+  if (combineItems.length === 1) {
+    const r = combineItems[0];
+    elCombEmpty.hidden = false;
+    elCombEmpty.textContent = `1/4 sélectionné (${r.home} - ${r.away}). Ajoutez au moins 1 match supplémentaire.`;
+    elCombBody.hidden = true;
+    return;
+  }
+  const cb = analyserCombine(combineItems);
+  elCombEmpty.hidden = true;
+  elCombBody.hidden = false;
+  elCombTableBody.innerHTML = cb.lignes
+    .map(
+      (x, idx) =>
+        `<tr>
+          <td><strong>${escapeAttr(x.home)} - ${escapeAttr(x.away)}</strong><br><span class="subtitle">${formatShortFR(x.dateStr)} • ${escapeAttr(x.ligue)}</span></td>
+          <td>${escapeAttr(x.simple.label)}<br><strong>${pct(x.simple.prob)}</strong></td>
+          <td>${escapeAttr(x.double.label)}<br><strong>${pct(x.double.prob)}</strong></td>
+          <td><button type="button" class="btn-remove" data-idx="${idx}" aria-label="Retirer">✕</button></td>
+        </tr>`
+    )
+    .join("");
+
+  for (const btn of elCombTableBody.querySelectorAll(".btn-remove")) {
+    btn.addEventListener("click", () => {
+      combineItems.splice(Number(btn.dataset.idx), 1);
+      renderCombine();
+    });
+  }
+
+  elCombSimple.textContent = pct1(cb.prodSimple);
+  elCombSimpleOdd.textContent = cb.prodSimple > 0 ? `≈ cote juste ${(1 / cb.prodSimple).toFixed(2)}` : "";
+  elCombDouble.textContent = pct1(cb.prodDouble);
+  elCombDoubleOdd.textContent = cb.prodDouble > 0 ? `≈ cote juste ${(1 / cb.prodDouble).toFixed(2)}` : "";
 }
 
 async function init() {
   elDate.value = todayISO();
+  elLeague.innerHTML = LIGUES.map(
+    (l) => `<option value="${escapeAttr(l.code)}">${escapeAttr(l.nom)}</option>`
+  ).join("");
+  elLeague.value = activeLeague;
 
   try {
-    const [resData, resCal] = await Promise.all([
-      fetch(DATA_URL, { cache: "no-store" }),
-      fetch(CAL_URL, { cache: "no-store" }).catch(() => null),
+    const [resCalMulti, ...resLeagues] = await Promise.all([
+      fetch(CAL_MULTI_URL, { cache: "no-store" }).catch(() => null),
+      ...LIGUES.map((l) => fetch(l.fichier, { cache: "no-store" }).catch(() => null)),
     ]);
-    if (!resData.ok) throw new Error(`HTTP ${resData.status}`);
-    allMatches = parseCSV(await resData.text());
-    if (!allMatches.length) throw new Error("Fichier CSV vide.");
 
-    if (resCal && resCal.ok) {
-      allFixtures = parseCalendrier(await resCal.text());
+    for (let i = 0; i < LIGUES.length; i++) {
+      const r = resLeagues[i];
+      if (r && r.ok) {
+        leagueData.set(LIGUES[i].code, parseCSV(await r.text()));
+      }
     }
 
-    const last = allMatches[allMatches.length - 1];
-    const teamSet = new Set(allMatches.filter((m) => m.season === last.season).map((m) => m.h));
-    currentTeams = Array.from(teamSet).sort((x, y) => x.localeCompare(y));
+    if (resCalMulti && resCalMulti.ok) {
+      allFixtures = parseCalendrier(await resCalMulti.text(), "E0");
+    } else {
+      const resPl = await fetch(CAL_PL_URL, { cache: "no-store" }).catch(() => null);
+      if (resPl && resPl.ok) {
+        allFixtures = parseCalendrier(await resPl.text(), "E0");
+      }
+    }
 
-    const calTxt = allFixtures.length ? ` • ${allFixtures.length} matchs au calendrier` : "";
-    elStatus.textContent = `${allMatches.length} matchs • Données jusqu'au ${formatFR(last.dateStr)}${calTxt}`;
+    if (!leagueData.size) throw new Error("Aucun fichier de ligue accessible.");
+    if (!leagueData.has(activeLeague)) activeLeague = Array.from(leagueData.keys())[0];
+    elLeague.value = activeLeague;
 
+    updateStatus();
     renderDayMatches(elDate.value, true);
     updateRankingForDate(elDate.value);
+    renderCombine();
   } catch (err) {
-    elStatus.textContent = `Erreur de chargement des données (${err.message}).`;
+    elStatus.textContent = `Erreur de chargement (${err.message}).`;
     elStatus.classList.add("error");
   }
+
+  elLeague.addEventListener("change", () => {
+    activeLeague = elLeague.value;
+    updateStatus();
+    renderDayMatches(elDate.value, true);
+    updateRankingForDate(elDate.value);
+    renderCombineCalendar();
+  });
 
   elForm.addEventListener("submit", (e) => {
     e.preventDefault();
     runPrediction();
+  });
+
+  elAddCombine.addEventListener("click", () => {
+    const r = runPrediction();
+    if (r) addToCombine(r);
+  });
+
+  elClearCombine.addEventListener("click", () => {
+    combineItems = [];
+    renderCombine();
   });
 
   elHome.addEventListener("change", highlightActiveChip);

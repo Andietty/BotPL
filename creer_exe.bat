@@ -7,6 +7,6 @@ if %ERRORLEVEL%==0 (
   set PY=py
 )
 %PY% -m pip install pyinstaller
-%PY% -m PyInstaller --noconfirm --clean --onefile --name BotPL --add-data "PL_matchs_2023_2026.csv;." bot.py
+%PY% -m PyInstaller --noconfirm --clean --onefile --name BotPL --add-data "Ligues_5ans;Ligues_5ans" --add-data "PL_matchs_2023_2026.csv;." bot.py
 echo Fichier cree : dist\BotPL.exe
 pause

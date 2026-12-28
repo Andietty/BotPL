@@ -1,9 +1,9 @@
-const CACHE_NAME = "botpl-v5";
+const CACHE_NAME = "botpl-v6";
 const SHELL_FILES = [
   "./",
   "./index.html",
-  "./style.css?v=5",
-  "./app.js?v=5",
+  "./style.css?v=6",
+  "./app.js?v=6",
   "./manifest.json",
   "./icon.svg",
   "./icon-192.png",
@@ -26,8 +26,6 @@ self.addEventListener("activate", (event) => {
   self.clients.claim();
 });
 
-// Reseau prioritaire pour toujours afficher la derniere interface et les derniers matchs,
-// avec repli hors ligne sur le cache.
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
   event.respondWith(
