@@ -608,7 +608,8 @@ function renderDayMatches(dateStr, autoSelectFirst = false) {
   }
 
   if (!items.length) {
-    elDayBox.hidden = true;
+    elDayBox.hidden = false;
+    elDayTitle.textContent = `Aucun match programmé le ${formatFR(dateStr)} pour ${leagueName(activeLeague)} (trêve ou hors calendrier). Sélectionnez vos équipes ci-dessous ou une date passée.`;
     elDayList.innerHTML = "";
     return;
   }

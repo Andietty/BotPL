@@ -186,6 +186,10 @@ class TestBotPL(unittest.TestCase):
             html = f.read()
         self.assertIn("Combiné proposé", html)
         self.assertIn("Aucune garantie de gain", html)
+        import re
+        ids_html = set(re.findall(r'id="([^"]+)"', html))
+        ids_js = set(re.findall(r'getElementById\("([^"]+)"\)', js))
+        self.assertEqual(ids_js - ids_html, set(), f"IDs manquants dans index.html : {ids_js - ids_html}")
 
 
 if __name__ == "__main__":
