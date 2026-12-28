@@ -135,11 +135,30 @@ class TestBotPL(unittest.TestCase):
         self.assertEqual(len(av), 1)
         self.assertEqual(av[0]["Date"], "2026-12-29")
 
-        # Une ligne riche avec HST/AST ne doit pas etre ecrasee par une ligne sans stats
-        riche = dict(res[0], HST="6", AST="4")
-        vide = dict(res[0], HST="", AST="")
-        f_res, _ = maj_donnees.fusionner_matchs([riche], [vide], ecraser_sans_stats=False)
-        self.assertEqual(f_res[0]["HST"], "6")
+        # 1) Une ligne riche (HS, AS, HST, AST) ne doit pas etre ecrasee par une ligne sans stats
+        riche = dict(res[0], HS="14", AS="9", HST="6", AST="4")
+        vide = dict(res[0], HS="", AS="", HST="", AST="")
+        f_res, aj_1, maj_1 = maj_donnees.fusionner_matchs([riche], [vide], ecraser_sans_stats=False, retour_maj=True)
+        self.assertEqual(len(f_res), 1)
+        self.assertEqual((aj_1, maj_1), (0, 0))
+        self.assertEqual((f_res[0]["HS"], f_res[0]["AS"], f_res[0]["HST"], f_res[0]["AST"]), ("14", "9", "6", "4"))
+
+        # 2) Quand football-data arrive plus tard avec HS/AS/HST/AST (meme avec date decalee),
+        #    la ligne existante est mise a jour sur place sans doublon.
+        fd_tardif = dict(res[0], Date="2026-12-28", HS="15", AS="8", HST="7", AST="3")
+        f_up, aj_2, maj_2 = maj_donnees.fusionner_matchs([vide], [fd_tardif], ecraser_sans_stats=True, retour_maj=True)
+        self.assertEqual(len(f_up), 1)
+        self.assertEqual((aj_2, maj_2), (0, 1))
+        self.assertEqual(f_up[0]["Date"], "2026-12-28")
+        self.assertEqual((f_up[0]["HS"], f_up[0]["AS"], f_up[0]["HST"], f_up[0]["AST"]), ("15", "8", "7", "3"))
+
+        # 3) Completion partielle : si seuls HS/AS manquaient, ils sont remplis sans effacer HST/AST.
+        partiel = dict(res[0], HS="", AS="", HST="7", AST="3")
+        source_hs = dict(res[0], HS="16", AS="10", HST="", AST="")
+        f_part, aj_3, maj_3 = maj_donnees.fusionner_matchs([partiel], [source_hs], ecraser_sans_stats=True, retour_maj=True)
+        self.assertEqual(len(f_part), 1)
+        self.assertEqual((aj_3, maj_3), (0, 1))
+        self.assertEqual((f_part[0]["HS"], f_part[0]["AS"], f_part[0]["HST"], f_part[0]["AST"]), ("16", "10", "7", "3"))
 
     def test_gui_tkinter(self):
         captured = {}

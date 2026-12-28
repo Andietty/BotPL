@@ -258,31 +258,63 @@ def charger_existant(chemin):
         return list(csv.DictReader(f))
 
 
+STATS_TIRS = ("HS", "AS", "HST", "AST")
+
+
 def a_stats_detaillees(row):
-    return (row.get("HST") or "").strip() != "" and (row.get("AST") or "").strip() != ""
+    """Vrai si les 4 statistiques de tirs (HS, AS, HST, AST) sont presentes."""
+    return all((row.get(c) or "").strip() != "" for c in STATS_TIRS)
 
 
-def fusionner_matchs(existants, nouveaux, ecraser_sans_stats=True):
+def _fusionner_ligne(existante, nouvelle, preferer_nouvelle=True):
+    """Complete une ligne existante sur place sans jamais effacer des stats de tirs existantes.
+    Retourne (ligne_fusionnee, tirs_completes).
+    """
+    avant_tirs = sum(1 for c in STATS_TIRS if (existante.get(c) or "").strip() != "")
+    maj = {col: (existante.get(col) or "").strip() for col in COLONNES}
+    for col in COLONNES:
+        val_new = (nouvelle.get(col) or "").strip()
+        val_old = maj[col]
+        if not val_new:
+            continue
+        if not val_old:
+            maj[col] = val_new
+        elif preferer_nouvelle and (a_stats_detaillees(nouvelle) or not a_stats_detaillees(existante)):
+            maj[col] = val_new
+    apres_tirs = sum(1 for c in STATS_TIRS if (maj.get(c) or "").strip() != "")
+    return maj, (apres_tirs > avant_tirs)
+
+
+def fusionner_matchs(existants, nouveaux, ecraser_sans_stats=True, retour_maj=False):
     """Fusionne et deduplique par (Season, HomeTeam, AwayTeam) — un match aller par saison.
-    Evite les doublons lies aux reports ou decalages horaires entre sources.
-    Ne remplace jamais une ligne riche (avec HST/AST) par une ligne sans stats.
+    Quand football-data.co.uk publie HS, AS, HST, AST, la ligne existante est mise a jour
+    sur place sans creer de doublon et sans jamais effacer des stats deja presentes.
     """
     index = {}
     for row in existants:
         cle = (row["Season"], row["HomeTeam"], row["AwayTeam"])
-        if cle in index and a_stats_detaillees(index[cle]) and not a_stats_detaillees(row):
-            continue
-        index[cle] = {col: row.get(col, "") for col in COLONNES}
+        propre = {col: (row.get(col) or "").strip() for col in COLONNES}
+        if cle in index:
+            index[cle], _ = _fusionner_ligne(index[cle], propre, preferer_nouvelle=True)
+        else:
+            index[cle] = propre
+
     ajouts = 0
+    maj_tirs = 0
     for row in nouveaux:
         cle = (row["Season"], row["HomeTeam"], row["AwayTeam"])
+        propre = {col: (row.get(col) or "").strip() for col in COLONNES}
         if cle not in index:
             ajouts += 1
-            index[cle] = {col: row.get(col, "") for col in COLONNES}
-        elif ecraser_sans_stats or a_stats_detaillees(row) or not a_stats_detaillees(index[cle]):
-            if a_stats_detaillees(row) or not a_stats_detaillees(index[cle]):
-                index[cle] = {col: row.get(col, "") for col in COLONNES}
+            index[cle] = propre
+        else:
+            index[cle], complete = _fusionner_ligne(index[cle], propre, preferer_nouvelle=ecraser_sans_stats)
+            if complete:
+                maj_tirs += 1
+
     resultat = sorted(index.values(), key=lambda x: (x["Date"], x["HomeTeam"], x["AwayTeam"]))
+    if retour_maj:
+        return resultat, ajouts, maj_tirs
     return resultat, ajouts
 
 
@@ -332,7 +364,11 @@ def mettre_a_jour():
             except (urllib.error.URLError, TimeoutError, OSError):
                 continue
 
-        fusion, ajouts = fusionner_matchs(existants, nouveaux_fd) if succes_fd else (existants, 0)
+        fusion, ajouts, maj_tirs = (
+            fusionner_matchs(existants, nouveaux_fd, ecraser_sans_stats=True, retour_maj=True)
+            if succes_fd
+            else (existants, 0, 0)
+        )
 
         # Complement en temps reel via fixturedownload.com (resultats recents + calendrier a venir)
         slug = FD_SLUGS[code]
@@ -348,7 +384,7 @@ def mettre_a_jour():
         except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
             print(f"[IGNORE] Calendrier fixturedownload {nom_ligue} ({e})")
 
-        cles_joues = {(r["Date"], r["HomeTeam"], r["AwayTeam"]) for r in fusion}
+        cles_joues = {(r["Season"], r["HomeTeam"], r["AwayTeam"]) for r in fusion}
         matchs_joues_cles[code] = cles_joues
 
         total_ajouts += ajouts + ajouts_recents
@@ -360,9 +396,10 @@ def mettre_a_jour():
                 ecrire_csv(CSV_PL_LEGACY_LOCAL, pl_recent, fieldnames=COLONNES)
                 ecrire_csv(CSV_PL_LEGACY_WEB, pl_recent, fieldnames=COLONNES)
             derniere = fusion[-1]["Date"]
+            sans_tirs = sum(1 for r in fusion if r["Season"] == label_s and not a_stats_detaillees(r))
             print(
-                f"[OK] {nom_ligue:15s} ({code}) : {len(fusion)} matchs (+{ajouts}+{ajouts_recents} recents), "
-                f"derniere={derniere}, a_venir={nb_avenir}"
+                f"[OK] {nom_ligue:15s} ({code}) : {len(fusion)} matchs (+{ajouts}+{ajouts_recents} recents, "
+                f"{maj_tirs} tirs completes, {sans_tirs} sans tirs), derniere={derniere}, a_venir={nb_avenir}"
             )
         else:
             synchroniser_ligue_existante(code)
@@ -375,7 +412,7 @@ def mettre_a_jour():
             cle = (item["Div"], item["Date"], item["HomeTeam"], item["AwayTeam"])
             if cle in vus_cal:
                 continue
-            if (item["Date"], item["HomeTeam"], item["AwayTeam"]) in matchs_joues_cles.get(item["Div"], set()):
+            if (label_s, item["HomeTeam"], item["AwayTeam"]) in matchs_joues_cles.get(item["Div"], set()):
                 continue
             vus_cal.add(cle)
             calendrier_multi.append(item)
@@ -386,7 +423,7 @@ def mettre_a_jour():
     calendrier_multi = [
         r for r in calendrier_multi
         if r["Date"] >= aujourd_hui_iso
-        and (r["Date"], r["HomeTeam"], r["AwayTeam"]) not in matchs_joues_cles.get(r["Div"], set())
+        and (label_s, r["HomeTeam"], r["AwayTeam"]) not in matchs_joues_cles.get(r["Div"], set())
     ]
     calendrier_multi.sort(key=lambda x: (x["Date"], x["Time"], x["Div"], x["HomeTeam"], x["AwayTeam"]))
 
