@@ -506,33 +506,35 @@ function getTeamsForSeason(matchs, dateStr) {
   return Array.from(set).sort((a, b) => a.localeCompare(b));
 }
 
-function getMatchesForDate(code, dateStr) {
+function isAlreadyPlayed(code, dateStr, h, a) {
   const matchs = leagueData.get(code) || [];
-  const map = new Map();
-  for (const m of matchs) {
-    if (m.dateStr === dateStr) {
-      map.set(`${m.h}|${m.a}`, { div: code, dateStr, h: m.h, a: m.a, badge: `${m.bh}-${m.ba}`, played: true });
-    }
-  }
+  return matchs.some((m) => m.dateStr === dateStr && m.h === h && m.a === a);
+}
+
+function getMatchesForDate(code, dateStr) {
+  const today = todayISO();
+  if (dateStr < today) return [];
+  const list = [];
   for (const f of allFixtures) {
-    if (f.div === code && f.dateStr === dateStr && !map.has(`${f.h}|${f.a}`)) {
-      map.set(`${f.h}|${f.a}`, { div: code, dateStr, h: f.h, a: f.a, badge: f.time || "À jouer", played: false });
+    if (f.div === code && f.dateStr === dateStr && !isAlreadyPlayed(code, f.dateStr, f.h, f.a)) {
+      list.push({ div: code, dateStr, h: f.h, a: f.a, badge: f.time || "À jouer", played: false });
     }
   }
-  return Array.from(map.values());
+  return list;
 }
 
 function getUpcomingForLeague(code, fromDateStr, limit = 10) {
-  const list = allFixtures.filter((f) => f.div === code);
-  const up = list.filter((f) => f.dateStr >= fromDateStr);
-  const src = up.length ? up : list.slice(-limit);
-  return src.slice(0, limit).map((f) => ({
-    div: code,
-    dateStr: f.dateStr,
-    h: f.h,
-    a: f.a,
-    badge: `${formatShortFR(f.dateStr)}${f.time ? " • " + f.time : ""}`,
-  }));
+  const minDate = fromDateStr >= todayISO() ? fromDateStr : todayISO();
+  return allFixtures
+    .filter((f) => f.div === code && f.dateStr >= minDate && !isAlreadyPlayed(code, f.dateStr, f.h, f.a))
+    .slice(0, limit)
+    .map((f) => ({
+      div: code,
+      dateStr: f.dateStr,
+      h: f.h,
+      a: f.a,
+      badge: `${formatShortFR(f.dateStr)}${f.time ? " • " + f.time : ""}`,
+    }));
 }
 
 function populateSelects(dateStr, dayMatches, autoSelectFirst) {
@@ -591,8 +593,11 @@ function updateStatus() {
   }
   elStatus.classList.remove("error");
   const last = matchs[matchs.length - 1];
-  const nFix = allFixtures.filter((f) => f.div === activeLeague).length;
-  const calTxt = nFix ? ` • ${nFix} matchs au calendrier` : "";
+  const today = todayISO();
+  const nFix = allFixtures.filter(
+    (f) => f.div === activeLeague && f.dateStr >= today && !isAlreadyPlayed(activeLeague, f.dateStr, f.h, f.a)
+  ).length;
+  const calTxt = nFix ? ` • ${nFix} matchs à venir` : " • Calendrier à mettre à jour";
   elStatus.textContent = `${leagueName(activeLeague)} • ${matchs.length} matchs jusqu'au ${formatFR(last.dateStr)}${calTxt}`;
 }
 
@@ -609,7 +614,7 @@ function renderDayMatches(dateStr, autoSelectFirst = false) {
 
   if (!items.length) {
     elDayBox.hidden = false;
-    elDayTitle.textContent = `Aucun match programmé le ${formatFR(dateStr)} pour ${leagueName(activeLeague)} (trêve ou hors calendrier). Sélectionnez vos équipes ci-dessous ou une date passée.`;
+    elDayTitle.textContent = "Calendrier à mettre à jour";
     elDayList.innerHTML = "";
     return;
   }
@@ -771,16 +776,17 @@ function addToCombine(r) {
 
 function renderCombineCalendar() {
   const from = todayISO();
-  const list = allFixtures.filter((f) => f.div === activeLeague && f.dateStr >= from);
-  const src = list.length ? list : allFixtures.filter((f) => f.div === activeLeague).slice(-10);
-  if (!src.length) {
-    elCombPicker.hidden = true;
-    elCombCalList.innerHTML = "";
+  const upcoming = allFixtures.filter(
+    (f) => f.div === activeLeague && f.dateStr >= from && !isAlreadyPlayed(activeLeague, f.dateStr, f.h, f.a)
+  );
+  if (!upcoming.length) {
+    elCombPicker.hidden = false;
+    elCombCalList.innerHTML = `<p class="muted">Calendrier à mettre à jour</p>`;
     return;
   }
   elCombPicker.hidden = false;
   const selectedKeys = new Set(combineItems.map(keyOf));
-  elCombCalList.innerHTML = src
+  elCombCalList.innerHTML = upcoming
     .slice(0, 12)
     .map((f) => {
       const k = `${f.div}|${f.dateStr}|${f.h}|${f.a}`;

@@ -119,9 +119,27 @@ class TestBotPL(unittest.TestCase):
             "SP1,30/12/2026,20:00,Barcelona,Sevilla\n"
             "E1,29/12/2026,19:45,Norwich,Watford\n"
         )
-        cal = maj_donnees.parser_calendrier_fd(sample_fix, divisions=maj_donnees.LIGUES.keys())
+        cal = maj_donnees.parser_calendrier_fd(sample_fix, divisions=maj_donnees.LIGUES.keys(), date_min="2026-12-28")
         self.assertEqual(len(cal), 2)
         self.assertEqual({r["Div"] for r in cal}, {"E0", "SP1"})
+
+        fd_json = [
+            {"DateUtc": "2026-12-27 14:00:00Z", "HomeTeam": "Spurs", "AwayTeam": "Man Utd", "HomeTeamScore": 2, "AwayTeamScore": 1},
+            {"DateUtc": "2026-12-29 19:30:00Z", "HomeTeam": "Hull", "AwayTeam": "Leeds", "HomeTeamScore": None, "AwayTeamScore": None},
+            {"DateUtc": "2026-12-26 15:00:00Z", "HomeTeam": "Fulham", "AwayTeam": "Brighton", "HomeTeamScore": None, "AwayTeamScore": None},
+        ]
+        res, av = maj_donnees.parser_fixturedownload_json(fd_json, "E0", "2026-27", "2026-12-28")
+        self.assertEqual(len(res), 1)
+        self.assertEqual(res[0]["HomeTeam"], "Tottenham")
+        self.assertEqual(res[0]["AwayTeam"], "Man United")
+        self.assertEqual(len(av), 1)
+        self.assertEqual(av[0]["Date"], "2026-12-29")
+
+        # Une ligne riche avec HST/AST ne doit pas etre ecrasee par une ligne sans stats
+        riche = dict(res[0], HST="6", AST="4")
+        vide = dict(res[0], HST="", AST="")
+        f_res, _ = maj_donnees.fusionner_matchs([riche], [vide], ecraser_sans_stats=False)
+        self.assertEqual(f_res[0]["HST"], "6")
 
     def test_gui_tkinter(self):
         captured = {}
@@ -186,6 +204,8 @@ class TestBotPL(unittest.TestCase):
             html = f.read()
         self.assertIn("Combiné proposé", html)
         self.assertIn("Aucune garantie de gain", html)
+        self.assertIn("Calendrier à mettre à jour", js)
+        self.assertNotIn(".slice(-10)", js)
         import re
         ids_html = set(re.findall(r'id="([^"]+)"', html))
         ids_js = set(re.findall(r'getElementById\("([^"]+)"\)', js))
